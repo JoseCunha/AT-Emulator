@@ -39,3 +39,57 @@ java -jar target/at-emulator-1.0.2.jar
 ```
 
 The Maven workflow automatically sets the manifest to launch the console emulator, defaults `mvn exec:java` to the Swing GUI, and embeds the project version in the packaged artifact. Feel free to continue using the manual `javac` commands if you prefer not to rely on Maven.
+
+## Web bridge (Serial ⇄ Emulator) and web UI
+
+This project includes a small HTTP-controlled bridge that forwards bytes between a serial port (e.g. a USB-to-serial adapter on Windows such as `COM19`) and the emulator's TCP port (default `localhost:2001`). It also ships a tiny web UI (served at `/`) to start/stop the bridge, send AT commands and view recent logs.
+
+Build the project and run the bridge (defaults shown):
+
+```powershell
+mvn -DskipTests package
+java -cp target/classes;target/at-emulator-1.0.2.jar com.celer.emul.SerialBridgeServer
+```
+
+JVM system properties (optional) — set these with `-D` to override defaults:
+
+- `serial.port` (default: `COM19`) — serial device to open
+- `serial.baud` (default: `115200`) — serial baud rate
+- `socket.host` (default: `localhost`) — emulator host
+- `socket.port` (default: `2001`) — emulator TCP port
+- `http.port` (default: `8080`) — HTTP control/UI port
+- `http.api.key` (optional) — if set, endpoints require an `X-Api-Key` header with this value
+
+Example with custom port and API key:
+
+```powershell
+java -Dserial.port=COM19 -Dserial.baud=115200 -Dsocket.host=localhost -Dsocket.port=2001 -Dhttp.port=8080 -Dhttp.api.key=secret -cp target/classes;target/at-emulator-1.0.2.jar com.celer.emul.SerialBridgeServer
+```
+
+Open the UI at: http://localhost:8080/  (or change `http.port` as needed).
+
+HTTP control endpoints (for scripts or curl)
+
+- `GET /start` — open the serial port and begin connecting/forwarding
+- `GET /stop` — stop forwarding and close ports
+- `GET /status` — returns `running` or `stopped`
+- `GET /send?cmd=AT` or `POST /send` (body) — write an AT command to the serial port (CR+LF appended)
+- `GET /logs` — return recent in-memory logs (used by the UI)
+
+If you enabled `http.api.key`, pass the header in requests:
+
+```powershell
+curl -H "X-Api-Key: secret" http://localhost:8080/start
+curl -H "X-Api-Key: secret" "http://localhost:8080/send?cmd=AT"
+```
+
+Security notes
+
+- The HTTP control server binds to the loopback interface by default (localhost) to reduce exposure. For production use, consider additional authentication, HTTPS/TLS, or running behind a reverse proxy.
+- The `http.api.key` is a lightweight protection mechanism; for stronger security integrate proper auth and TLS.
+
+Troubleshooting
+
+- If the serial port cannot be opened, ensure the device is present and not used by another process. On Windows use Device Manager or `mode` to inspect COM ports.
+- The connector will attempt to reconnect to the emulator socket with exponential backoff if the remote end is not available.
+
