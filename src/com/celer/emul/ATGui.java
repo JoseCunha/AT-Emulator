@@ -9,6 +9,9 @@ import java.awt.Insets;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.Socket;
+import java.io.InputStream;
+import java.io.BufferedInputStream;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.io.PrintStream;
@@ -39,7 +42,10 @@ public final class ATGui extends JFrame {
    private final JTextArea consoleArea = new JTextArea();
    private final JButton sendButton = new JButton("Enviar SMS");
 
-   private final PipedOutputStream commandPipe = new PipedOutputStream();
+   // Stream used to send commands to the emulator (either socket or in-process pipe)
+   private OutputStream commandStream;
+   private Socket emulatorSocket;
+   private Thread readerThread;
 
    private ATGui() throws IOException {
       super("AT Emulator - Interface gráfica");
@@ -105,16 +111,58 @@ public final class ATGui extends JFrame {
    }
 
    private void initialiseEmulator() throws IOException {
-      PipedInputStream emulatorInput = new PipedInputStream(commandPipe, 8192);
-      TextAreaOutputStream consoleStream = new TextAreaOutputStream();
-      PrintStream emulatorOut = new PrintStream(consoleStream, true, StandardCharsets.UTF_8.name());
-      Thread emulatorThread = new Thread(() -> AT.doLoop(new InputStreamReader(emulatorInput, StandardCharsets.UTF_8), emulatorOut, true),
-         "AT-Emulator-Thread");
-      emulatorThread.setDaemon(true);
-      emulatorThread.start();
+      // Try to connect to a running emulator at localhost:2001. If that fails, fall back to in-process emulator.
+      try {
+         emulatorSocket = new Socket("localhost", 2001);
+         commandStream = emulatorSocket.getOutputStream();
 
-      sendRawCommand("AT");
-      sendRawCommand("AT+CMGF=1");
+         InputStream in = new BufferedInputStream(emulatorSocket.getInputStream());
+         readerThread = new Thread(() -> {
+            byte[] buf = new byte[1024];
+            int read;
+            try {
+               while((read = in.read(buf)) != -1) {
+                  if(read > 0)
+                     appendToConsole(new String(buf, 0, read, StandardCharsets.UTF_8));
+               }
+            } catch(IOException ex) {
+               appendToConsole("\n[Emulator connection closed: " + ex.getMessage() + "]\n");
+            }
+         }, "AT-Emulator-Socket-Reader");
+         readerThread.setDaemon(true);
+         readerThread.start();
+
+         appendToConsole("[Conectado ao emulador em localhost:2001]\n");
+
+         // send initial configuration
+         sendRawCommand("AT");
+         sendRawCommand("AT+CMGF=1");
+      } catch(IOException ex) {
+         // Fallback to in-process emulator if remote connection cannot be established
+         appendToConsole("[Falha ao conectar ao emulador remoto: " + ex.getMessage() + "] - iniciando em-processo\n");
+
+         PipedOutputStream pipedOut = new PipedOutputStream();
+         PipedInputStream pipedIn = new PipedInputStream(pipedOut, 8192);
+         commandStream = pipedOut;
+
+         TextAreaOutputStream consoleStream = new TextAreaOutputStream();
+         PrintStream emulatorOut = new PrintStream(consoleStream, true, StandardCharsets.UTF_8.name());
+         Thread emulatorThread = new Thread(() -> AT.doLoop(new InputStreamReader(pipedIn, StandardCharsets.UTF_8), emulatorOut, true),
+            "AT-Emulator-Thread");
+         emulatorThread.setDaemon(true);
+         emulatorThread.start();
+
+         sendRawCommand("AT");
+         sendRawCommand("AT+CMGF=1");
+      }
+
+      // Ensure resources are closed when the window is closed
+      addWindowListener(new java.awt.event.WindowAdapter() {
+         @Override
+         public void windowClosing(java.awt.event.WindowEvent e) {
+            closeConnection();
+         }
+      });
    }
 
    private void sendSms() {
@@ -147,20 +195,24 @@ public final class ATGui extends JFrame {
 
    private void sendRawCommand(String command) throws IOException {
       appendToConsole(">> " + command + "\n");
-      commandPipe.write(command.getBytes(StandardCharsets.UTF_8));
-      commandPipe.write('\r');
-      commandPipe.write('\n');
-      commandPipe.flush();
+      if(commandStream == null)
+         throw new IOException("Sem conexão com o emulador");
+      commandStream.write(command.getBytes(StandardCharsets.UTF_8));
+      commandStream.write('\r');
+      commandStream.write('\n');
+      commandStream.flush();
    }
 
    private void sendMessageBody(String message) throws IOException {
       String sanitized = message.replace('\u001A', ' ');
       appendToConsole(">> " + sanitized + " ^Z\n");
-      commandPipe.write(sanitized.getBytes(StandardCharsets.UTF_8));
-      commandPipe.write(26);
-      commandPipe.write('\r');
-      commandPipe.write('\n');
-      commandPipe.flush();
+      if(commandStream == null)
+         throw new IOException("Sem conexão com o emulador");
+      commandStream.write(sanitized.getBytes(StandardCharsets.UTF_8));
+      commandStream.write(26);
+      commandStream.write('\r');
+      commandStream.write('\n');
+      commandStream.flush();
    }
 
    private void appendToConsole(String text) {
@@ -168,6 +220,25 @@ public final class ATGui extends JFrame {
          consoleArea.append(text.replace("\r", ""));
          consoleArea.setCaretPosition(consoleArea.getDocument().getLength());
       });
+   }
+
+   private void closeConnection() {
+      try {
+         if(commandStream != null) {
+            try { commandStream.flush(); } catch(Exception e) {}
+            try { commandStream.close(); } catch(Exception e) {}
+            commandStream = null;
+         }
+         if(emulatorSocket != null) {
+            try { emulatorSocket.close(); } catch(Exception e) {}
+            emulatorSocket = null;
+         }
+      } finally {
+         // interrupt reader thread if running
+         if(readerThread != null && readerThread.isAlive()) {
+            try { readerThread.interrupt(); } catch(Exception e) {}
+         }
+      }
    }
 
    private final class TextAreaOutputStream extends OutputStream {
