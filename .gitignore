@@ -1,2 +1,7 @@
 # Maven build output
 /target/
+
+# Ignore accidental committed local Maven repository or user home mirror
+# Some tools or mistaken copies may add a '~/.m2' directory in the repo root.
+/~/
+/.m2/
