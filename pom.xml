@@ -16,6 +16,15 @@
     <maven.compiler.release>11</maven.compiler.release>
   </properties>
 
+  <dependencies>
+    <!-- Serial library to access COM ports on Windows -->
+    <dependency>
+      <groupId>com.fazecast</groupId>
+      <artifactId>jSerialComm</artifactId>
+      <version>2.9.3</version>
+    </dependency>
+  </dependencies>
+
   <build>
     <sourceDirectory>${project.basedir}/src</sourceDirectory>
     <plugins>
@@ -47,6 +56,30 @@
         <configuration>
           <mainClass>com.celer.emul.ATGui</mainClass>
         </configuration>
+      </plugin>
+      <!-- Produce a shaded (uber) JAR containing dependencies for easy distribution -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-shade-plugin</artifactId>
+        <version>3.4.1</version>
+        <executions>
+          <execution>
+            <phase>package</phase>
+            <goals>
+              <goal>shade</goal>
+            </goals>
+            <configuration>
+              <!-- attach shaded jar with classifier 'shaded' -->
+              <shadedArtifactAttached>true</shadedArtifactAttached>
+              <shadedClassifierName>shaded</shadedClassifierName>
+              <transformers>
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                  <mainClass>com.celer.emul.AT</mainClass>
+                </transformer>
+              </transformers>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>
