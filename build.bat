@@ -14,7 +14,7 @@ TITLE Building AT Emulator...
 PUSHD "%~dp0"
 
 REM Resolve the JDK path
-SET JMINVER=11
+SET JMINVER=21
 SET JDK=%JDK_HOME%
 IF EXIST "%JDK%\bin\javac.exe" GOTO JDKFOUND
 SET JDK=%JAVA_HOME%
@@ -32,7 +32,7 @@ FOR /F "tokens=*" %%i IN (src\VERSION.txt) DO SET VER=%%i
 REM Compile the AT Emulator
 rd /s /q classes >nul 2>nul
 mkdir classes\emul 2>nul
-"%JDK%\bin\javac" --release %JMINVER% -d classes\emul -g:lines -classpath src src\com\celer\emul\*.java
+"%JDK%\bin\javac" --release 21 -d classes\emul -g:lines -classpath src src\com\celer\emul\*.java
 IF %ERRORLEVEL% NEQ 0 GOTO EXIT
 
 REM Update the build number and generate the Manifest
